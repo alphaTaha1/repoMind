@@ -1,0 +1,90 @@
+"""SQLite connections and schema migrations."""
+
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+# Append new migrations; never edit one that has been released.
+# The position in this tuple is the schema version stored in PRAGMA user_version.
+MIGRATIONS: tuple[tuple[str, ...], ...] = (
+    (
+        """
+        CREATE TABLE repositories (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            root_path TEXT NOT NULL UNIQUE,
+            created_at TEXT NOT NULL,
+            last_imported_at TEXT NOT NULL
+        ) STRICT
+        """,
+        """
+        CREATE TABLE files (
+            id INTEGER PRIMARY KEY,
+            repository_id INTEGER NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+            path TEXT NOT NULL,
+            language TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL,
+            content_hash TEXT NOT NULL,
+            UNIQUE (repository_id, path)
+        ) STRICT
+        """,
+        """
+        CREATE TABLE skipped_paths (
+            id INTEGER PRIMARY KEY,
+            repository_id INTEGER NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+            path TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            detail TEXT
+        ) STRICT
+        """,
+        "CREATE INDEX skipped_paths_by_repository ON skipped_paths (repository_id, path)",
+    ),
+)
+
+
+class DatabaseVersionError(Exception):
+    """The database was created by a newer version of RepoMind."""
+
+
+class Database:
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    def migrate(self) -> None:
+        """Create the database if needed and bring its schema up to date."""
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        with self.transaction() as connection:
+            version: int = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version > len(MIGRATIONS):
+                raise DatabaseVersionError(
+                    f"{self._path} has schema version {version}, "
+                    f"but this version of RepoMind supports up to {len(MIGRATIONS)}"
+                )
+            for statements in MIGRATIONS[version:]:
+                for statement in statements:
+                    connection.execute(statement)
+            connection.execute(f"PRAGMA user_version = {len(MIGRATIONS)}")
+
+    @contextmanager
+    def connect(self) -> Iterator[sqlite3.Connection]:
+        """Open a connection for one unit of work and always close it."""
+        connection = sqlite3.connect(self._path, isolation_level=None)
+        try:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA foreign_keys = ON")
+            yield connection
+        finally:
+            connection.close()
+
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        """Commit on success and roll back on any error."""
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                yield connection
+            except BaseException:
+                connection.execute("ROLLBACK")
+                raise
+            connection.execute("COMMIT")

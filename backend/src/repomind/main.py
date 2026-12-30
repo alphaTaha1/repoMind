@@ -6,11 +6,15 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
 from repomind import __version__
-from repomind.api import health
+from repomind.api import health, repositories
 from repomind.core.config import Settings, get_settings
 from repomind.generation.ollama import OllamaClient
+from repomind.ingestion.service import ImportService
+from repomind.storage.database import Database
+from repomind.storage.repositories import RepositoryStore
 
 
 def create_app(
@@ -22,6 +26,11 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        database = Database(config.database_path)
+        database.migrate()
+        store = RepositoryStore(database)
+        app.state.store = store
+        app.state.importer = ImportService(store, config.max_file_bytes)
         # trust_env=False keeps proxy variables from routing local traffic elsewhere.
         async with httpx.AsyncClient(
             base_url=str(config.ollama_base_url),
@@ -40,5 +49,8 @@ def create_app(
         allow_methods=["GET", "POST", "DELETE"],
         allow_headers=["Content-Type"],
     )
+    # Stops websites from reaching this API by pointing their own domain at 127.0.0.1.
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
     app.include_router(health.router)
+    app.include_router(repositories.router)
     return app

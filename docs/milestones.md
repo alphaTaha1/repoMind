@@ -16,5 +16,5 @@ Each phase ends with passing checks and a review before the next one starts.
 
 ## Open questions
 
-- **Phase 2:** import local folders only, or also clone from a Git URL? Local folders are the simpler start.
+- **Later:** cloning from a Git URL. Phase 2 deliberately supports local folders only.
 - **Phase 5:** which reranker, if any, is fast enough on the reference machine? This needs a measurement.

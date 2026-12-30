@@ -1,1 +1,1 @@
-"""Repository import, file discovery and change detection (Phase 2)."""
+"""Repository import, file discovery and change detection."""

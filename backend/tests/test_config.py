@@ -1,7 +1,9 @@
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
-from repomind.core.config import Settings
+from repomind.core.config import BACKEND_DIR, Settings
 
 
 @pytest.fixture(autouse=True)
@@ -31,3 +33,11 @@ def test_rejects_non_positive_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("REPOMIND_OLLAMA_TIMEOUT_SECONDS", "0")
     with pytest.raises(ValidationError):
         Settings()
+
+
+def test_relative_data_dir_does_not_depend_on_working_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("REPOMIND_DATA_DIR", "../data")
+    monkeypatch.chdir(tmp_path)
+    assert Settings().data_dir == BACKEND_DIR.parent / "data"

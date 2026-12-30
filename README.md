@@ -4,7 +4,7 @@ An AI-powered assistant that understands entire software repositories and answer
 
 RepoMind runs entirely on your machine. Models are served by [Ollama](https://ollama.com), there are no paid APIs, and the backend refuses to start if it is pointed at a remote model server.
 
-> **Status: Phase 1 (foundation).** The API, the web page and their health check exist. Importing repositories and asking questions do not work yet. See the [milestones](docs/milestones.md).
+> **Status: Phase 2 (ingestion).** You can import a local folder through the API and see its files, its changes and everything that was skipped. Asking questions does not work yet. See the [milestones](docs/milestones.md).
 
 ## Requirements
 
@@ -49,6 +49,17 @@ npm run dev
 ```
 
 Open <http://localhost:3000>. The API documentation is at <http://127.0.0.1:8000/docs>.
+
+## Import a repository
+
+The web page has no import form yet, so use the API. With the backend running:
+
+```powershell
+$body = @{ path = 'C:\path\to\project' } | ConvertTo-Json
+Invoke-RestMethod http://127.0.0.1:8000/api/repositories -Method Post -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body))
+```
+
+Run it again after editing the project to see what changed. `GET /api/repositories/{id}/files` lists the imported files, and `GET /api/repositories/{id}/skipped` lists what was left out and why. Importing only reads your project. Results are stored in `data/`.
 
 ## Check
 

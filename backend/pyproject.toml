@@ -10,6 +10,7 @@ requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.170,<1",
     "httpx>=0.29,<1",
+    "pathspec>=1.1,<2",
     "pydantic-settings>=2.16,<3",
     "uvicorn>=0.58,<1",
 ]
@@ -27,6 +28,7 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers --strict-config"
+pythonpath = ["tests"]
 
 [tool.ruff]
 line-length = 100
@@ -40,4 +42,5 @@ select = ["E", "F", "I", "B", "UP", "S", "BLE", "ANN", "RUF"]
 
 [tool.mypy]
 strict = true
+mypy_path = "tests"
 files = ["src", "tests"]

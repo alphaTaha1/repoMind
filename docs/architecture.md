@@ -26,16 +26,16 @@ All live in `backend/src/repomind/`.
 
 | Module | Responsibility | State |
 | --- | --- | --- |
-| `core` | Typed settings | Built |
-| `api` | Routes and response schemas, no business logic | Health check built |
+| `core` | Typed settings and shared data types | Built |
+| `api` | Routes and response schemas, no business logic | Health check and repositories built |
 | `generation` | Ollama client, prompts, citation checks | Model listing built |
-| `ingestion` | Import repositories, find files, detect changes | Planned |
+| `ingestion` | Import repositories, find files, detect changes | Built for local folders |
 | `parsing` | Tree-sitter parsing, symbols, semantic chunks | Planned |
 | `indexing` | Embeddings and incremental index updates | Planned |
 | `retrieval` | Vector and keyword search, fusion, reranking | Planned |
-| `storage` | SQLite and ChromaDB access | Planned |
+| `storage` | SQLite and ChromaDB access | SQLite metadata built |
 
-`api` calls the other modules; they never import from `api`. Only `storage` will talk to the databases, and only `generation/ollama.py` talks to Ollama.
+`api` calls the other modules; they never import from `api`. Only `storage` talks to the databases, and only `generation/ollama.py` talks to Ollama.
 
 ## Indexing
 
@@ -46,6 +46,16 @@ All live in `backend/src/repomind/`.
 5. Write metadata and full text to SQLite, and vectors to ChromaDB.
 
 SQLite is the source of truth. The two stores cannot share a transaction, so a file is marked as indexed only after both writes succeed. An interrupted run is repaired by the next one.
+
+Steps 1 and 2 are built. How they behave:
+
+- Every import reads and hashes every supported file. File times are not trusted, because some tools preserve them when content changes.
+- Skipped folders such as `node_modules` are recorded once, not once per file inside.
+- Links and Windows junctions are not followed, because they can form loops or leave the repository.
+- Files must be UTF-8 and at most 1 MB by default (`REPOMIND_MAX_FILE_BYTES`).
+- A file or folder that cannot be read keeps its previous records. It is reported as `unreadable`, not as removed.
+- Each import is one SQLite transaction, so a failed import leaves the previous state intact.
+- Only `.gitignore` files inside the imported folder apply. A parent folder's `.gitignore`, `.git/info/exclude` and the global Git ignore file are not read. Tracked files that match a rule are skipped too.
 
 ## Answering
 
@@ -68,7 +78,7 @@ Ingestion and retrieval errors are stored or returned, never only logged. One fi
 
 - Settings reject any Ollama address that is not a loopback address.
 - The Ollama client ignores proxy environment variables.
-- Both development servers listen on `127.0.0.1`.
+- Both development servers listen on `127.0.0.1`, and the API rejects requests addressed to any other host name. This stops a website from reaching it through DNS rebinding.
 - ChromaDB telemetry must be turned off when ChromaDB is added.
 
 ## Hardware
@@ -86,5 +96,6 @@ The reference machine has an i7-1195G7, 16 GB of RAM and an MX350 with 2 GB of v
 | --- | --- |
 | `httpx` instead of the Ollama SDK | Few endpoints are needed, and tests can replace the transport |
 | Dependencies added in the phase that uses them | ChromaDB alone brings in dozens of packages |
+| `pathspec` for `.gitignore` rules | Git's matching rules have many edge cases; a test compares the result with Git |
 | ESLint 9 and TypeScript 6.0 | Plugins used by `eslint-config-next` 16 do not support ESLint 10 or TypeScript 7 yet |
 | jsdom 27 | jsdom 31 needs a newer Node.js 22 release than the reference machine has |
