@@ -12,9 +12,11 @@ from repomind import __version__
 from repomind.api import health, repositories
 from repomind.core.config import Settings, get_settings
 from repomind.generation.ollama import OllamaClient
+from repomind.indexing.service import IndexService
 from repomind.ingestion.service import ImportService
 from repomind.storage.database import Database
 from repomind.storage.repositories import RepositoryStore
+from repomind.storage.vectors import VectorStore
 
 
 def create_app(
@@ -39,8 +41,22 @@ def create_app(
             trust_env=False,
         ) as http:
             app.state.settings = config
-            app.state.ollama = OllamaClient(http)
-            yield
+            ollama = OllamaClient(http)
+            vectors = VectorStore(config.vector_path)
+            indexer = IndexService(
+                store,
+                vectors,
+                ollama,
+                config.embedding_model,
+                config.embedding_timeout_seconds,
+            )
+            app.state.ollama = ollama
+            app.state.indexer = indexer
+            try:
+                yield
+            finally:
+                await indexer.close()
+                vectors.close()
 
     app = FastAPI(title="RepoMind API", version=__version__, lifespan=lifespan)
     app.add_middleware(

@@ -5,7 +5,15 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from repomind.core.models import FileOutline, ImportedFile, ImportReport, Repository, SkippedPath
+from repomind.core.models import (
+    FileOutline,
+    ImportedFile,
+    ImportReport,
+    IndexStatus,
+    Repository,
+    SkippedPath,
+)
+from repomind.indexing.service import ImportRequiredError, IndexService
 from repomind.ingestion.service import ImportService, InvalidRepositoryPathError
 from repomind.storage.repositories import RepositoryStore
 
@@ -26,7 +34,13 @@ def get_importer(request: Request) -> ImportService:
     return importer
 
 
+def get_indexer(request: Request) -> IndexService:
+    indexer: IndexService = request.app.state.indexer
+    return indexer
+
+
 Store = Annotated[RepositoryStore, Depends(get_store)]
+Indexer = Annotated[IndexService, Depends(get_indexer)]
 Limit = Annotated[int, Query(ge=1, le=1000)]
 Offset = Annotated[int, Query(ge=0, le=2**62)]
 
@@ -81,3 +95,18 @@ def list_skipped(
 ) -> list[SkippedPath]:
     """List what the latest import left out, and why."""
     return store.list_skipped(repository.id, limit, offset)
+
+
+@router.post("/{repository_id}/index", status_code=202)
+async def start_indexing(repository: ExistingRepository, indexer: Indexer) -> IndexStatus:
+    """Embed new and changed chunks in the background. Does nothing if already running."""
+    try:
+        await indexer.start(repository.id)
+    except ImportRequiredError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return await indexer.status(repository.id)
+
+
+@router.get("/{repository_id}/index")
+async def get_index_status(repository: ExistingRepository, indexer: Indexer) -> IndexStatus:
+    return await indexer.status(repository.id)

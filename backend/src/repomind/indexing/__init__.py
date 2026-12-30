@@ -1,1 +1,1 @@
-"""Embedding and incremental index synchronisation (Phase 4)."""
+"""Embedding and incremental synchronisation of the vector index."""

@@ -117,3 +117,22 @@ def test_upgrade_from_phase_2_keeps_files_and_marks_them_unparsed(
         connection.execute("INSERT INTO files VALUES (1, 1, 'a.py', 'python', 1, 'hash')")
     database.migrate()
     assert RepositoryStore(database).get_file_states(tmp_path) == {"a.py": ("hash", 0)}
+
+
+def test_upgrade_from_phase_3_asks_for_a_new_import(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = Database(tmp_path / "old.sqlite3")
+    with monkeypatch.context() as patch:
+        patch.setattr("repomind.storage.database.MIGRATIONS", MIGRATIONS[:2])
+        database.migrate()
+    with database.connect() as connection:
+        connection.execute("INSERT INTO repositories VALUES (1, 'r', ?, '', '')", (str(tmp_path),))
+        connection.execute("INSERT INTO files VALUES (1, 1, 'a.py', 'python', 1, '1', 1, NULL)")
+        connection.execute("INSERT INTO chunks VALUES (1, 1, 'f', 1, 1, 'def f')")
+    database.migrate()
+    store = RepositoryStore(database)
+    assert store.has_unparsed_files(1)
+    save(store, tmp_path, [source("a.py")], [])
+    assert not store.has_unparsed_files(1)
+    assert len(store.list_chunk_keys(1)) == 1

@@ -28,12 +28,12 @@ All live in `backend/src/repomind/`.
 | --- | --- | --- |
 | `core` | Typed settings and shared data types | Built |
 | `api` | Routes and response schemas, no business logic | Health check and repositories built |
-| `generation` | Ollama client, prompts, citation checks | Model listing built |
+| `generation` | Ollama client, prompts, citation checks | Client for model listing and embeddings built |
 | `ingestion` | Import repositories, find files, detect changes | Built for local folders |
 | `parsing` | Tree-sitter parsing, symbols, semantic chunks | Built |
-| `indexing` | Embeddings and incremental index updates | Planned |
+| `indexing` | Embeddings and incremental index updates | Built |
 | `retrieval` | Vector and keyword search, fusion, reranking | Planned |
-| `storage` | SQLite and ChromaDB access | SQLite built, without FTS5 |
+| `storage` | SQLite and ChromaDB access | Built |
 
 `api` calls the other modules; they never import from `api`. Only `storage` talks to the databases, and only `generation/ollama.py` talks to Ollama.
 
@@ -45,9 +45,7 @@ All live in `backend/src/repomind/`.
 4. Store each chunk with its path, language, symbol name, and start and end lines.
 5. Write metadata and full text to SQLite, and vectors to ChromaDB.
 
-SQLite is the source of truth. The two stores cannot share a transaction, so a file is marked as indexed only after both writes succeed. An interrupted run is repaired by the next one.
-
-Steps 1 to 4 are built. Embeddings, full text search and the vector store follow in Phase 4.
+SQLite is the source of truth. The two stores cannot share a transaction, so the vector index is compared with SQLite instead of being marked as complete. An interrupted run is repaired by the next one.
 
 ### Import behaviour
 
@@ -72,7 +70,17 @@ Steps 1 to 4 are built. Embeddings, full text search and the vector store follow
 - A chunk is a run of whole lines, at most 2,000 characters, and its text matches the source exactly apart from Windows line endings. Only a single line above that limit is cut into several chunks.
 - Chunks never overlap, and every line that contains a letter or digit is in one.
 - A definition that fits stays in one chunk, together with the comments directly above it. A larger class is cut at its methods. A larger function is cut between statements, at the least nested one available.
-- The limit is an estimate for the 2,048-token window that Ollama gives `nomic-embed-text` by default. Phase 4 must detect chunks that are still too long instead of letting them be truncated.
+- The limit is an estimate for the 2,048-token window that Ollama gives `nomic-embed-text` by default. In this project, large chunks need about 0.3 tokens per character. Very dense text can reach about one, which still fits.
+
+### Index behaviour
+
+- Importing updates SQLite and the full text index in one transaction. Embedding is a separate step that runs in the background, because it is much slower.
+- Each chunk has a key derived from its repository, path, symbol and text. Its vector has the same key. Comparing the keys in both stores shows which vectors are missing or outdated, so there is no marker that a crash could leave wrong.
+- Code that only moves within a file keeps its key and is not embedded again.
+- The ChromaDB collection is named after the model, its digest and the text format. If one of them changes, all vectors are replaced.
+- Ollama is told never to truncate. A chunk that is too long is tried again without its path and symbol, and is reported as a failure if that does not fit either.
+- Repositories are indexed one at a time. The reason for a failed run is kept in memory, so after a restart its state is `incomplete` instead of `failed`.
+- The full text index also stores the parts of camel case names, so `user name` finds `getUserName`.
 
 ## Answering
 
@@ -94,9 +102,10 @@ Ingestion and retrieval errors are stored or returned, never only logged. One fi
 ## Privacy
 
 - Settings reject any Ollama address that is not a loopback address.
+- Settings also reject cloud model names, and models that Ollama would forward to another server count as not installed. A local Ollama address alone does not guarantee local inference.
 - The Ollama client ignores proxy environment variables.
 - Both development servers listen on `127.0.0.1`, and the API rejects requests addressed to any other host name. This stops a website from reaching it through DNS rebinding.
-- ChromaDB telemetry must be turned off when ChromaDB is added.
+- ChromaDB telemetry is turned off, and its own embedding functions are not used.
 
 ## Hardware
 

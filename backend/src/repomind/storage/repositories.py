@@ -1,5 +1,7 @@
 """Store and query imported repositories."""
 
+import hashlib
+import re
 import sqlite3
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -17,10 +19,14 @@ from repomind.core.models import (
     SkippedPath,
     SkipReason,
     SourceFile,
+    StoredChunk,
     Symbol,
     SymbolKind,
 )
 from repomind.storage.database import Database
+
+_IDENTIFIER = re.compile(r"[^\W\d]\w*")
+_CAMEL_CASE_PART = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|\d+")
 
 
 class RepositoryStore:
@@ -174,6 +180,38 @@ class RepositoryStore:
             ],
         )
 
+    def has_unparsed_files(self, repository_id: int) -> bool:
+        """Whether an upgrade discarded parsed data that only a new import can restore."""
+        with self._database.connect() as connection:
+            row = connection.execute(
+                "SELECT 1 FROM files WHERE repository_id = ? AND parser_version = 0 LIMIT 1",
+                (repository_id,),
+            ).fetchone()
+        return row is not None
+
+    def list_chunk_keys(self, repository_id: int) -> list[str]:
+        with self._database.connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT key FROM chunks JOIN files ON files.id = file_id
+                WHERE repository_id = ? ORDER BY chunks.id
+                """,
+                (repository_id,),
+            ).fetchall()
+        return [row["key"] for row in rows]
+
+    def get_chunks(self, keys: Sequence[str]) -> list[StoredChunk]:
+        """Return the chunks that still exist, in the order of ``keys``."""
+        marks = ", ".join("?" * len(keys))
+        query = f"""
+            SELECT key, path, symbol, start_line, end_line, content
+            FROM chunks WHERE key IN ({marks})
+        """  # noqa: S608 - only question marks are inserted
+        with self._database.connect() as connection:
+            rows = connection.execute(query, tuple(keys)).fetchall()
+        chunks = {row["key"]: StoredChunk(**dict(row)) for row in rows}
+        return [chunks[key] for key in keys if key in chunks]
+
     def list_skipped(self, repository_id: int, limit: int, offset: int) -> list[SkippedPath]:
         with self._database.connect() as connection:
             rows = connection.execute(
@@ -232,14 +270,50 @@ def _save_file(
     )
     connection.executemany(
         """
-        INSERT INTO chunks (file_id, symbol, start_line, end_line, content)
-        VALUES (?, ?, ?, ?, ?)
+        INSERT INTO chunks (file_id, key, path, symbol, start_line, end_line, content, words)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """,
         [
-            (file_id, chunk.symbol, chunk.start_line, chunk.end_line, chunk.content)
-            for chunk in parsed.chunks
+            (
+                file_id,
+                key,
+                file.path,
+                chunk.symbol,
+                chunk.start_line,
+                chunk.end_line,
+                chunk.content,
+                _split_words(f"{file.path} {chunk.symbol or ''} {chunk.content}"),
+            )
+            for key, chunk in _with_keys(repository_id, file.path, parsed.chunks)
         ],
     )
+
+
+def _with_keys(repository_id: int, path: str, chunks: Sequence[Chunk]) -> list[tuple[str, Chunk]]:
+    """Derive each key from what the chunk says, not from where it is in the file.
+
+    A chunk that only moves keeps its key, and so its vector. Vectors left over from another
+    database can never be mistaken for different code.
+    """
+    result = []
+    seen: Counter[tuple[str | None, str]] = Counter()
+    for chunk in chunks:
+        identity = (chunk.symbol, chunk.content)
+        parts = (str(repository_id), path, chunk.symbol or "", str(seen[identity]), chunk.content)
+        seen[identity] += 1
+        # Only the last part can contain a NUL character, so the parts cannot be confused.
+        result.append((hashlib.sha256("\0".join(parts).encode()).hexdigest(), chunk))
+    return result
+
+
+def _split_words(text: str) -> str:
+    """List the parts of camel case names, so that "user name" finds ``getUserName``."""
+    words: dict[str, None] = {}
+    for identifier in set(_IDENTIFIER.findall(text)):
+        parts = _CAMEL_CASE_PART.findall(identifier)
+        if len(parts) > 1:
+            words.update(dict.fromkeys(part.lower() for part in parts))
+    return " ".join(sorted(words))
 
 
 def _imported_file(row: sqlite3.Row) -> ImportedFile:

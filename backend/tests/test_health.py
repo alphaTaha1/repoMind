@@ -29,7 +29,9 @@ def get_health(handler: Handler, data_dir: Path) -> dict[str, Any]:
 def tags(*names: str) -> Handler:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/api/tags"
-        return httpx.Response(200, json={"models": [{"name": name} for name in names]})
+        return httpx.Response(
+            200, json={"models": [{"name": name, "digest": "d"} for name in names]}
+        )
 
     return handler
 

@@ -1,1 +1,1 @@
-"""Persistence. SQLite now; ChromaDB arrives in Phase 4."""
+"""Persistence in SQLite (metadata, code, full text) and ChromaDB (vectors)."""

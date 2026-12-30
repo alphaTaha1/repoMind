@@ -94,6 +94,43 @@ class FileOutline:
 
 
 @dataclass(frozen=True, slots=True)
+class StoredChunk:
+    """A chunk with its place in the repository. ``key`` also identifies its vector."""
+
+    key: str
+    path: str
+    symbol: str | None
+    start_line: int
+    end_line: int
+    content: str
+
+
+class IndexState(StrEnum):
+    RUNNING = "running"
+    COMPLETE = "complete"
+    INCOMPLETE = "incomplete"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True, slots=True)
+class IndexFailure:
+    """A chunk that could not be embedded."""
+
+    path: str
+    start_line: int
+    error: str
+
+
+@dataclass(frozen=True, slots=True)
+class IndexStatus:
+    state: IndexState
+    total_chunks: int
+    indexed_chunks: int
+    failures: list[IndexFailure]
+    error: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class SkippedPath:
     """A file or folder that was not imported. A folder stands for everything inside it."""
 

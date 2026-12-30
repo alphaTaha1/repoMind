@@ -69,6 +69,45 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         """,
         "CREATE INDEX chunks_by_file ON chunks (file_id)",
     ),
+    (
+        # Chunks can be derived from the source again, so the table is replaced and
+        # version 0 makes the next import parse every file.
+        "DROP TABLE chunks",
+        "UPDATE files SET parser_version = 0",
+        """
+        CREATE TABLE chunks (
+            id INTEGER PRIMARY KEY,
+            file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+            key TEXT NOT NULL UNIQUE,
+            path TEXT NOT NULL,
+            symbol TEXT,
+            start_line INTEGER NOT NULL,
+            end_line INTEGER NOT NULL,
+            content TEXT NOT NULL,
+            words TEXT NOT NULL
+        ) STRICT
+        """,
+        "CREATE INDEX chunks_by_file ON chunks (file_id)",
+        # The full text index reads its text from the chunks table instead of copying it.
+        # Triggers keep both in step within the same transaction.
+        """
+        CREATE VIRTUAL TABLE chunks_fts USING fts5(
+            path, symbol, content, words, content = 'chunks', content_rowid = 'id'
+        )
+        """,
+        """
+        CREATE TRIGGER chunks_after_insert AFTER INSERT ON chunks BEGIN
+            INSERT INTO chunks_fts (rowid, path, symbol, content, words)
+            VALUES (new.id, new.path, new.symbol, new.content, new.words);
+        END
+        """,
+        """
+        CREATE TRIGGER chunks_after_delete AFTER DELETE ON chunks BEGIN
+            INSERT INTO chunks_fts (chunks_fts, rowid, path, symbol, content, words)
+            VALUES ('delete', old.id, old.path, old.symbol, old.content, old.words);
+        END
+        """,
+    ),
 )
 
 

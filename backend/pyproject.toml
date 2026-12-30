@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Local AI codebase intelligence: backend API"
 requires-python = ">=3.12"
 dependencies = [
+    "chromadb>=1.5,<2",
     "fastapi>=0.170,<1",
     "httpx>=0.29,<1",
     "pathspec>=1.1,<2",

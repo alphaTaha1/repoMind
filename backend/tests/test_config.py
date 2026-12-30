@@ -41,3 +41,11 @@ def test_relative_data_dir_does_not_depend_on_working_directory(
     monkeypatch.setenv("REPOMIND_DATA_DIR", "../data")
     monkeypatch.chdir(tmp_path)
     assert Settings().data_dir == BACKEND_DIR.parent / "data"
+
+
+@pytest.mark.parametrize("name", ["gemma4:cloud", "gpt-oss:120b-cloud", "Gemma4:CLOUD"])
+@pytest.mark.parametrize("variable", ["REPOMIND_EMBEDDING_MODEL", "REPOMIND_GENERATION_MODEL"])
+def test_rejects_cloud_models(monkeypatch: pytest.MonkeyPatch, variable: str, name: str) -> None:
+    monkeypatch.setenv(variable, name)
+    with pytest.raises(ValidationError, match="Cloud models are not allowed"):
+        Settings()
