@@ -1,0 +1,50 @@
+"""Application settings, loaded from the environment and ``backend/.env``."""
+
+from functools import lru_cache
+from ipaddress import ip_address
+from pathlib import Path
+
+from pydantic import Field, HttpUrl, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parents[3]
+
+
+def _is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
+class Settings(BaseSettings):
+    """Validated runtime configuration. Variables use the ``REPOMIND_`` prefix."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="REPOMIND_",
+        env_file=BACKEND_DIR / ".env",
+        env_file_encoding="utf-8",
+        extra="forbid",
+        frozen=True,
+    )
+
+    ollama_base_url: HttpUrl = HttpUrl("http://127.0.0.1:11434")
+    generation_model: str = Field(default="qwen2.5:3b-instruct", min_length=1)
+    embedding_model: str = Field(default="nomic-embed-text", min_length=1)
+    ollama_timeout_seconds: float = Field(default=5.0, gt=0)
+    cors_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
+
+    @field_validator("ollama_base_url")
+    @classmethod
+    def require_local_ollama(cls, value: HttpUrl) -> HttpUrl:
+        """Refuse remote hosts so that source code never leaves this machine."""
+        if value.host is None or not _is_loopback(value.host):
+            raise ValueError("Ollama must run on this machine (localhost or a loopback address)")
+        return value
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
