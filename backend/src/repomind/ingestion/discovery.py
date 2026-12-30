@@ -2,7 +2,7 @@
 
 import hashlib
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -55,8 +55,15 @@ class _IgnoreFile:
     spec: GitIgnoreSpec
 
 
-def discover(root: Path, max_file_bytes: int) -> Discovery:
-    """Walk ``root``. Raises ``OSError`` only if ``root`` itself cannot be listed."""
+FileHandler = Callable[[SourceFile, bytes], None]
+
+
+def discover(root: Path, max_file_bytes: int, on_file: FileHandler | None = None) -> Discovery:
+    """Walk ``root``. Raises ``OSError`` only if ``root`` itself cannot be listed.
+
+    ``on_file`` receives the exact bytes that were hashed, so a file that is edited during
+    the import cannot end up with a hash and a content that disagree.
+    """
     result = Discovery()
     pending: list[tuple[str, tuple[_IgnoreFile, ...]]] = [("", ())]
     while pending:
@@ -83,7 +90,7 @@ def discover(root: Path, max_file_bytes: int) -> Discovery:
                 result.skipped.append(SkippedPath(shown, SkipReason.UNREADABLE, detail))
                 continue
             try:
-                outcome = _visit(entry, path, ignore_files, max_file_bytes)
+                outcome = _visit(entry, path, ignore_files, max_file_bytes, on_file)
             except OSError as exc:
                 outcome = _unreadable(path, exc)
             if outcome is None:
@@ -103,6 +110,7 @@ def _visit(
     path: str,
     ignore_files: tuple[_IgnoreFile, ...],
     max_file_bytes: int,
+    on_file: FileHandler | None,
 ) -> SourceFile | SkippedPath | None:
     """Classify one entry. ``None`` means a folder that should be walked."""
     # Links can form cycles or lead outside the repository.
@@ -130,7 +138,10 @@ def _visit(
         content.decode("utf-8")
     except UnicodeDecodeError as exc:
         return SkippedPath(path, SkipReason.NOT_UTF8, f"Invalid byte at offset {exc.start}")
-    return SourceFile(path, language, len(content), hashlib.sha256(content).hexdigest())
+    file = SourceFile(path, language, len(content), hashlib.sha256(content).hexdigest())
+    if on_file is not None:
+        on_file(file, content)
+    return file
 
 
 def _read(path: Path, limit: int) -> bytes:

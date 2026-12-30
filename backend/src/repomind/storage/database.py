@@ -40,6 +40,35 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         """,
         "CREATE INDEX skipped_paths_by_repository ON skipped_paths (repository_id, path)",
     ),
+    (
+        # Version 0 marks files from before parsing existed; the next import parses them.
+        "ALTER TABLE files ADD COLUMN parser_version INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE files ADD COLUMN syntax_error_line INTEGER",
+        """
+        CREATE TABLE symbols (
+            id INTEGER PRIMARY KEY,
+            file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            qualified_name TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            start_line INTEGER NOT NULL,
+            end_line INTEGER NOT NULL
+        ) STRICT
+        """,
+        "CREATE INDEX symbols_by_file ON symbols (file_id)",
+        "CREATE INDEX symbols_by_name ON symbols (name)",
+        """
+        CREATE TABLE chunks (
+            id INTEGER PRIMARY KEY,
+            file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+            symbol TEXT,
+            start_line INTEGER NOT NULL,
+            end_line INTEGER NOT NULL,
+            content TEXT NOT NULL
+        ) STRICT
+        """,
+        "CREATE INDEX chunks_by_file ON chunks (file_id)",
+    ),
 )
 
 

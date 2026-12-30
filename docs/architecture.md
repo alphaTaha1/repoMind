@@ -30,10 +30,10 @@ All live in `backend/src/repomind/`.
 | `api` | Routes and response schemas, no business logic | Health check and repositories built |
 | `generation` | Ollama client, prompts, citation checks | Model listing built |
 | `ingestion` | Import repositories, find files, detect changes | Built for local folders |
-| `parsing` | Tree-sitter parsing, symbols, semantic chunks | Planned |
+| `parsing` | Tree-sitter parsing, symbols, semantic chunks | Built |
 | `indexing` | Embeddings and incremental index updates | Planned |
 | `retrieval` | Vector and keyword search, fusion, reranking | Planned |
-| `storage` | SQLite and ChromaDB access | SQLite metadata built |
+| `storage` | SQLite and ChromaDB access | SQLite built, without FTS5 |
 
 `api` calls the other modules; they never import from `api`. Only `storage` talks to the databases, and only `generation/ollama.py` talks to Ollama.
 
@@ -47,7 +47,9 @@ All live in `backend/src/repomind/`.
 
 SQLite is the source of truth. The two stores cannot share a transaction, so a file is marked as indexed only after both writes succeed. An interrupted run is repaired by the next one.
 
-Steps 1 and 2 are built. How they behave:
+Steps 1 to 4 are built. Embeddings, full text search and the vector store follow in Phase 4.
+
+### Import behaviour
 
 - Every import reads and hashes every supported file. File times are not trusted, because some tools preserve them when content changes.
 - Skipped folders such as `node_modules` are recorded once, not once per file inside.
@@ -56,6 +58,21 @@ Steps 1 and 2 are built. How they behave:
 - A file or folder that cannot be read keeps its previous records. It is reported as `unreadable`, not as removed.
 - Each import is one SQLite transaction, so a failed import leaves the previous state intact.
 - Only `.gitignore` files inside the imported folder apply. A parent folder's `.gitignore`, `.git/info/exclude` and the global Git ignore file are not read. Tracked files that match a rule are skipped too.
+
+### Parsing behaviour
+
+- Only new and changed files are parsed. Each file also stores the parser version that read it, so increasing `PARSER_VERSION` makes the next import parse every file again.
+- A definition's line range includes its decorators and `export` keyword.
+- JavaScript functions count as definitions when they have a name: variables, class fields, assignments such as `exports.run = ...`, and members of named objects. `memo`, `forwardRef` and `useCallback` are looked through. Other anonymous callbacks are not listed, but their code is still in a chunk.
+- A file with syntax errors is still parsed as far as possible. It is stored with the first line that was not understood, and the import report counts such files.
+- The TypeScript grammar does not know every construct. It wrongly flags `import("x").Type<T>` and `global { }`, which appear mostly in `.d.ts` files.
+
+### Chunk rules
+
+- A chunk is a run of whole lines, at most 2,000 characters, and its text matches the source exactly apart from Windows line endings. Only a single line above that limit is cut into several chunks.
+- Chunks never overlap, and every line that contains a letter or digit is in one.
+- A definition that fits stays in one chunk, together with the comments directly above it. A larger class is cut at its methods. A larger function is cut between statements, at the least nested one available.
+- The limit is an estimate for the 2,048-token window that Ollama gives `nomic-embed-text` by default. Phase 4 must detect chunks that are still too long instead of letting them be truncated.
 
 ## Answering
 

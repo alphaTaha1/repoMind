@@ -60,6 +60,29 @@ def test_lists_results(client: TestClient, project: Path) -> None:
     ]
 
 
+def test_outline_follows_the_source(client: TestClient, project: Path) -> None:
+    write(project, {"a.py": "def f():\n    pass\n", "src/b.ts": "class {{\n"})
+    report = run_import(client, project)
+    assert (report["parsed"], report["files_with_syntax_errors"]) == (3, 1)
+    url = f"/api/repositories/{report['repository']['id']}/outline"
+    body = client.get(url, params={"path": "a.py"}).json()
+    assert body["symbols"] == [
+        {"name": "f", "qualified_name": "f", "kind": "function", "start_line": 1, "end_line": 2}
+    ]
+    assert body["chunks"] == [
+        {"content": "def f():\n    pass", "start_line": 1, "end_line": 2, "symbol": "f"}
+    ]
+    broken = client.get(url, params={"path": "src/b.ts"}).json()
+    assert broken["file"]["syntax_error_line"] == 1
+
+    write(project, {"a.py": "\ndef g():\n    pass\n"})
+    second = run_import(client, project)
+    assert (second["parsed"], second["files_with_syntax_errors"]) == (1, 1)
+    body = client.get(url, params={"path": "a.py"}).json()
+    assert [(s["name"], s["start_line"]) for s in body["symbols"]] == [("g", 2)]
+    assert client.get(url, params={"path": "missing.py"}).status_code == 404
+
+
 def test_same_folder_written_differently_is_one_repository(
     client: TestClient, project: Path
 ) -> None:

@@ -32,6 +32,67 @@ class SourceFile:
     content_hash: str
 
 
+class SymbolKind(StrEnum):
+    CLASS = "class"
+    FUNCTION = "function"
+    METHOD = "method"
+    INTERFACE = "interface"
+    ENUM = "enum"
+    TYPE = "type"
+    NAMESPACE = "namespace"
+
+
+@dataclass(frozen=True, slots=True)
+class Symbol:
+    """A named definition. Lines start at 1, include both ends and cover decorators."""
+
+    name: str
+    qualified_name: str
+    kind: SymbolKind
+    start_line: int
+    end_line: int
+
+
+@dataclass(frozen=True, slots=True)
+class Chunk:
+    """A piece of source code. ``content`` is exactly the text of the given lines.
+
+    The one exception is a single line above the size limit, which becomes several
+    chunks with the same line number. ``symbol`` is the qualified name of the innermost
+    definition that owns the chunk, or ``None`` for code at the top of a file.
+    """
+
+    content: str
+    start_line: int
+    end_line: int
+    symbol: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ParsedFile:
+    symbols: list[Symbol]
+    chunks: list[Chunk]
+    syntax_error_line: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class ImportedFile:
+    """A stored file. ``syntax_error_line`` is the first line the parser did not understand."""
+
+    path: str
+    language: Language
+    size_bytes: int
+    content_hash: str
+    syntax_error_line: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class FileOutline:
+    file: ImportedFile
+    symbols: list[Symbol]
+    chunks: list[Chunk]
+
+
 @dataclass(frozen=True, slots=True)
 class SkippedPath:
     """A file or folder that was not imported. A folder stands for everything inside it."""
@@ -52,11 +113,17 @@ class Repository:
 
 @dataclass(frozen=True, slots=True)
 class ImportReport:
-    """What one import changed, compared with the previous import."""
+    """What one import changed, compared with the previous import.
+
+    ``parsed`` can exceed ``added + modified`` after an upgrade of the parser.
+    ``files_with_syntax_errors`` counts all current files, not only changed ones.
+    """
 
     repository: Repository
     added: int
     modified: int
     removed: int
     unchanged: int
+    parsed: int
+    files_with_syntax_errors: int
     skipped: dict[SkipReason, int]

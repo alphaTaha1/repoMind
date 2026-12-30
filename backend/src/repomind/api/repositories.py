@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from repomind.core.models import ImportReport, Repository, SkippedPath, SourceFile
+from repomind.core.models import FileOutline, ImportedFile, ImportReport, Repository, SkippedPath
 from repomind.ingestion.service import ImportService, InvalidRepositoryPathError
 from repomind.storage.repositories import RepositoryStore
 
@@ -62,8 +62,17 @@ def list_repositories(store: Store) -> list[Repository]:
 @router.get("/{repository_id}/files")
 def list_files(
     repository: ExistingRepository, store: Store, limit: Limit = 200, offset: Offset = 0
-) -> list[SourceFile]:
+) -> list[ImportedFile]:
     return store.list_files(repository.id, limit, offset)
+
+
+@router.get("/{repository_id}/outline")
+def get_outline(repository: ExistingRepository, store: Store, path: str) -> FileOutline:
+    """Show the symbols and chunks of one file. ``path`` is relative to the repository."""
+    outline = store.get_outline(repository.id, path)
+    if outline is None:
+        raise HTTPException(404, "File not found in this repository")
+    return outline
 
 
 @router.get("/{repository_id}/skipped")
